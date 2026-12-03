@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, fields, is_dataclass
-from functools import lru_cache
+from functools import cache, lru_cache
 from typing import Any, Literal, TypeVar, cast, get_args, get_origin, get_type_hints
 
 Status = Literal[
@@ -244,22 +245,58 @@ def _model_hints(cls: type[Any]) -> dict[str, Any]:
 
 
 def _convert(annotation: Any, value: Any) -> Any:
-    if value is None:
-        return None
+    convert = _converter(annotation)
+    return value if convert is None else convert(value)
+
+
+@cache
+def _converter(annotation: Any) -> Callable[[Any], Any] | None:
+    """Compile the conversion of JSON values of one annotation; None keeps them.
+
+    A summary holds one record per body, node or instance, so the annotation is
+    analysed once here and not again for every value.
+    """
     origin, args = get_origin(annotation), get_args(annotation)
     if origin is tuple:
-        return tuple(_convert(args[0], item) for item in value)
+        item = _converter(args[0])
+        if item is None:
+            return _plain_tuple
+        return lambda value: (
+            None if value is None else tuple([item(entry) for entry in value])
+        )
     if type(None) in args:
-        return _convert(next(arg for arg in args if arg is not type(None)), value)
+        return _converter(next(arg for arg in args if arg is not type(None)))
     if isinstance(annotation, type) and is_dataclass(annotation):
-        hints = _model_hints(annotation)
-        return annotation(
+        return _model_converter(annotation)
+    return None
+
+
+def _plain_tuple(value: Any) -> Any:
+    return None if value is None else tuple(value)
+
+
+def _model_converter(cls: Any) -> Callable[[Any], Any]:
+    # The fields are compiled on first use: a model may refer to one that is
+    # defined below it, or to itself.
+    plan: tuple[tuple[str, Callable[[Any], Any] | None], ...] | None = None
+
+    def convert(value: Any) -> Any:
+        nonlocal plan
+        if value is None:
+            return None
+        if plan is None:
+            hints = _model_hints(cls)
+            plan = tuple(
+                (field.name, _converter(hints[field.name])) for field in fields(cls)
+            )
+        return cls(
             **{
-                field.name: _convert(hints[field.name], value[field.name])
-                for field in fields(annotation)
+                name: value[name] if field is None else field(value[name])
+                for name, field in plan
             }
         )
-    return value
+
+    return convert
 
 
 def _decode(cls: type[T], text: str) -> T:
