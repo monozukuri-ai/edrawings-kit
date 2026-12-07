@@ -1,9 +1,9 @@
 {
   "schema_version": 2,
-  "version": "0.1.2",
-  "contract_version": 38,
-  "source_sha256": "5b5223cc2e1472615e469bde194541197e157ca1e240454bcb0947dcdf5a8093",
+  "version": "0.2.0",
+  "contract_version": 39,
+  "source_sha256": "57f235f5f1923d92b94880d6fc941fe393fb2a65a97218178e5c409a6a321a44",
   "registry_source": "registry+https://github.com/rust-lang/crates.io-index",
-  "crate_checksum": "7659481437ee2224aa17ff1ea7c1061957aae90736b75b5c5312be7e65c3774e",
+  "crate_checksum": "bc0792263582a2b733220a914c18b142b88f78400b84da1011ca9fadab6ea2a5",
   "repository": "https://github.com/monozukuri-ai/hsf-core"
 }

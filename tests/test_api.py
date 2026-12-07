@@ -293,6 +293,10 @@ def test_build_information_and_backend_fingerprint():
     assert info.hsf_syntax_versions == (
         "7.00",
         "8.05",
+        "10.02",
+        "12.00",
+        "12.15",
+        "13.05",
         "14.50",
         "16.10",
         "17.85",

@@ -191,7 +191,14 @@ U+FFE3 U+FF83 U+FF94 …) are recovered to the intended text in parsed option
 values; the raw records keep their stored code units. Colours are per
 instance: the inherited HSF colour, then the `materials.xml` entity matching the
 body's segment path, then a component's `defaultcolor` option (`colors="hsf_only"`
-keeps only the first). Names come from the component chain before the include:
+keeps only the first). For W3D streams (the 3D section of DWF and DWFx packages,
+passed as raw HSF) and eDrawings streams before HSF 14.50, the HSF colour also
+comes from Color records: the diffuse colour, the transmission as alpha (black
+is opaque) and colour locks, which make a placement's colour override the
+colours stored below it. A textured face takes the colour its record states
+next to the texture name; the texture image is not applied. Later eDrawings streams take HSF colours from Color RGB
+records only. A W3D stream stores no unit, so `document.model_units` is `None`
+for it; the unit is in the package around the stream. Names come from the component chain before the include:
 component text, `mbd_comp_name` or `name` options and User Index Data `name`
 entries (HOOPS Exchange based writers such as eDrawings 2026), with consecutive
 repeats collapsed; names stored inside the included subtree become

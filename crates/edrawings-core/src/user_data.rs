@@ -44,6 +44,8 @@ impl UserDataPolicy {
         let publisher = match version {
             (21, 0) | (21, 15) => next.opcode == b'+',
             (7, 0) | (19, 0) | (19, 10) => next.opcode == b'(' && next.scope.is_none(),
+            // An 8.05 assembly sets its callbacks (opcode 7) first.
+            (8, 5) => next.opcode == 7 && next.scope.is_none(),
             _ => false,
         };
         if r.opcode != b'['
@@ -288,7 +290,10 @@ impl UserDataProfile for FirstBe {
         finite(c.take("matrix_candidate", 64)?)?;
         let revision = c.word("internal_revision")?;
         // The size of the tail after the third blob, or None where the header
-        // ends with its revision string (HSF 7.00, revision 17).
+        // ends with its revision string (HSF 7.00, revision 17). The tail grew
+        // from four bytes (8.05, revision 22) to twelve (10.02, revision 26:
+        // the same four bytes and two words) and then to the 48 bytes of the
+        // later revisions (from 12.00, revision 33).
         let tail = match (
             context.header.version.major,
             context.header.version.minor,
@@ -296,6 +301,7 @@ impl UserDataProfile for FirstBe {
         ) {
             (7, 0, 17) => None,
             (8, 5, 22) => Some(4),
+            (10, 2, 26) => Some(12),
             // 49 (SOLIDWORKS 2023, and 2015 files re-saved as `46;49;`) and 50
             // (SOLIDWORKS 2024, HOOPS Exchange Reader 32.5) were observed on
             // uploaded assemblies with the same fields, tail and accounting as
@@ -306,7 +312,9 @@ impl UserDataProfile for FirstBe {
             // publisher's 21.15 (51). So do the DXF/DWG reader's 18.00 drawings
             // at revision 43, the CATIA V5 publisher's 19.00 (45), the Creo 10
             // publisher's 21.00 (50) and 16.10 (revision 41).
-            (14, 50, 39)
+            (12, 0, 33)
+            | (13, 5, 35)
+            | (14, 50, 39)
             | (16, 10, 41)
             | (17, 85, 43)
             | (18, 0, 43..=44)
@@ -321,7 +329,19 @@ impl UserDataProfile for FirstBe {
         let words = c.take("opaque_words", 16)?;
         let fourth_word = u32::from_le_bytes(words[12..16].try_into().expect("four"));
         let include_len = c.blob("include_path_candidate", None)?.len();
-        c.blob("opaque_blob_0", Some(&[16]))?;
+        // An 8.05 assembly stores 24 bytes in the first blob and 16 in the
+        // third, the reverse of the other files, and eDrawings 2026 keeps both
+        // when it saves the assembly again at 19.10. The pair is checked below.
+        let reversed_blobs = matches!(
+            (context.header.version.major, context.header.version.minor),
+            (8, 5) | (19, 10)
+        );
+        let blob_0 = c
+            .blob(
+                "opaque_blob_0",
+                Some(if reversed_blobs { &[16, 24] } else { &[16] }),
+            )?
+            .len();
         c.blob("opaque_blob_1", Some(&[16]))?;
         c.blob("configuration_candidate", None)?;
         c.take("opaque_flags", 2)?;
@@ -334,6 +354,7 @@ impl UserDataProfile for FirstBe {
             // PTC's publishers write 16 bytes here (Pro/ENGINEER Wildfire 4 at 19.10,
             // Creo 10 at 21.00, Creo 11 at 21.15); SOLIDWORKS and the other writers 24.
             let blob_2: &[u8] = match (context.header.version.major, context.header.version.minor) {
+                _ if blob_0 == 24 => &[16],
                 (21, 0) | (21, 15) => &[16],
                 (19, 10) => &[16, 24],
                 _ => &[24],
@@ -346,12 +367,13 @@ impl UserDataProfile for FirstBe {
         }
         let payload = (c.at - 5) as u32;
         // Do not use this relation to seek. Check it only AFTER the field walk.
-        // The short 7.00 header declares its whole payload (observed with a
-        // stored include path); the later ones fall one or two bytes short. A
-        // later header with its first flag set may fall short by its fourth
-        // opaque word as well (observed at 19.10, revision 45, with the word 3).
+        // The short 7.00 header declares its whole payload with a stored
+        // include path and falls one byte short with an empty one; the later
+        // ones fall one or two bytes short the same way. A later header with
+        // its first flag set may fall short by its fourth opaque word as well
+        // (observed at 19.10, revision 45, with the word 3).
         let deficit = match tail {
-            None => 0,
+            None => u32::from(include_len == 0),
             Some(_) => 1 + u32::from(include_len == 0),
         };
         let short_by = payload.checked_sub(declared);
@@ -429,6 +451,9 @@ impl UserDataProfile for BeEnvelope {
         {
             (7, 0) => &[17],
             (8, 5) => &[22],
+            (10, 2) => &[26],
+            (12, 0) => &[33],
+            (13, 5) => &[35],
             (14, 50) => &[39],
             (16, 10) => &[41],
             (17, 85) => &[43],
@@ -457,7 +482,12 @@ impl UserDataProfile for BeEnvelope {
         // envelope under revision 51 (observed on a re-saved 11-configuration
         // assembly), so the longer form is tried whenever the plain envelope
         // cannot fill the domain.
-        let zeros = if matches!(revision, 17 | 22) { 8 } else { 12 };
+        // Eight zero bytes up to revision 26 (HSF 10.02), twelve from 33 (12.00).
+        let zeros = if matches!(revision, 17 | 22 | 26) {
+            8
+        } else {
+            12
+        };
         if revision >= 45 && bytes.len() != 12 + zeros {
             return terminal_bitmaps(context, bytes, revision).map(Some);
         }

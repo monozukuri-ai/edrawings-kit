@@ -470,6 +470,22 @@ fn metadata_is_structural_only_and_can_be_disabled() {
     );
 }
 
+/// The wrapper's display attributes do not carry the transmission colours and
+/// the colour locks of the backend; the display bundle applies them instead.
+fn drop_material_fields(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            if map.contains_key("colors") && map.contains_key("visibility") {
+                for key in ["transmissions", "color_locks", "transmission_locks"] {
+                    assert!(map.remove(key).is_some(), "{key}");
+                }
+            }
+            map.values_mut().for_each(drop_material_fields);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(drop_material_fields),
+        _ => {}
+    }
+}
 #[test]
 fn m3_direct_backend_and_wrapped_scenes_agree() {
     let mut body = b"(\x04part~\x01\xff\0\0S\x10\0".to_vec();
@@ -486,7 +502,8 @@ fn m3_direct_backend_and_wrapped_scenes_agree() {
     let mut budget = hsf_core::Budget::new(hsf_core::Limits::default());
     let parsed = hsf_core::parse(&raw, &hsf_core::ParseOptions::default(), &mut budget).unwrap();
     let direct = hsf_core::scene(&parsed, &hsf_core::SceneOptions::default(), &mut budget).unwrap();
-    let expected = serde_json::to_value(&direct.data).unwrap();
+    let mut expected = serde_json::to_value(&direct.data).unwrap();
+    drop_material_fields(&mut expected);
     for (data, id) in [
         (raw.clone(), "raw:0"),
         (zip(&[("eModel", &raw)], false), "entry:0"),
@@ -561,7 +578,8 @@ fn m4_direct_backend_and_wrapped_drawing_primitives_agree() {
     let mut budget = hsf_core::Budget::new(hsf_core::Limits::default());
     let parsed = hsf_core::parse(&raw, &hsf_core::ParseOptions::default(), &mut budget).unwrap();
     let direct = hsf_core::scene(&parsed, &hsf_core::SceneOptions::default(), &mut budget).unwrap();
-    let expected = serde_json::to_value(&direct.data).unwrap();
+    let mut expected = serde_json::to_value(&direct.data).unwrap();
+    drop_material_fields(&mut expected);
     for (data, id) in [
         (raw.clone(), "raw:0"),
         (zip(&[("eModel", &raw)], false), "entry:0"),

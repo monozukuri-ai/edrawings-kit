@@ -9,6 +9,23 @@ fn block(revision: u32, include: &[u8], delta: u32) -> Vec<u8> {
 }
 /// The Creo 11 publisher writes a 16-byte second blob where SOLIDWORKS writes 24.
 fn block_with_blob_2(revision: u32, include: &[u8], delta: u32, blob_2: usize) -> Vec<u8> {
+    let tail = match revision {
+        22 => 4,
+        26 => 12,
+        _ => 48,
+    };
+    block_with_blobs(revision, include, delta, 16, blob_2, tail)
+}
+/// Every size that differs between writers: the first and third opaque blobs
+/// and the bytes after the third.
+fn block_with_blobs(
+    revision: u32,
+    include: &[u8],
+    delta: u32,
+    blob_0: usize,
+    blob_2: usize,
+    tail: usize,
+) -> Vec<u8> {
     fn blob(out: &mut Vec<u8>, b: &[u8]) {
         out.push(b.len() as u8);
         out.extend(b);
@@ -23,14 +40,14 @@ fn block_with_blob_2(revision: u32, include: &[u8], delta: u32, blob_2: usize) -
     p.push(0);
     p.extend([b']'; 16]);
     blob(&mut p, include);
-    blob(&mut p, &[0; 16]);
+    blob(&mut p, &vec![0; blob_0]);
     blob(&mut p, &[0; 16]);
     blob(&mut p, b"config");
     p.extend([0, 1]);
     blob(&mut p, format!("{revision};").as_bytes());
     p.push(0);
     blob(&mut p, &vec![b']'; blob_2]);
-    p.extend(vec![0; if revision == 22 { 4 } else { 48 }]);
+    p.extend(vec![0; tail]);
     let mut out = vec![b'['];
     out.extend((p.len() as u32 - delta).to_le_bytes());
     out.extend(p);
@@ -207,6 +224,88 @@ fn creo_header_has_a_shorter_second_blob() {
             p.summary().diagnostics[0].code,
             "edrawings.user_data_profile_mismatch"
         );
+    }
+}
+#[test]
+fn headers_between_8_05_and_14_50_have_their_own_tails() {
+    // Revision 26 (HSF 10.02) ends with twelve bytes after the third blob;
+    // revisions 33 (12.00) and 35 (13.05) with the 48 bytes of the later ones.
+    for (version, revision) in [("10.02", 26), ("12.00", 33), ("13.05", 35)] {
+        for include in [b"".as_slice(), b"/include/test"] {
+            let delta = 1 + u32::from(include.is_empty());
+            let header = block(revision, include, delta);
+            let body = [header.clone(), b"U\x03\0x=yz".to_vec()].concat();
+            let p = parse(&doc(&file(version, &body, &root())));
+            let s = p.summary();
+            assert!(s.unparsed.is_empty(), "{version}");
+            let r = &s.records[3];
+            assert_eq!(p.source_bytes(&r.source).unwrap(), header);
+            assert_eq!(
+                r.user_data.as_ref().unwrap().profile,
+                format!("edrawings-first-be-v2-hsf-{version}-revision-{revision}")
+            );
+            assert_eq!(s.records[4].kind, "user_options");
+        }
+    }
+    // Another version's tail, and another version's revision, do not fit.
+    for (version, header) in [
+        ("10.02", block_with_blobs(26, b"", 2, 16, 24, 4)),
+        ("10.02", block_with_blobs(26, b"", 2, 16, 24, 48)),
+        ("12.00", block_with_blobs(33, b"", 2, 16, 24, 12)),
+        ("13.05", block_with_blobs(35, b"", 2, 16, 24, 12)),
+        ("10.02", block(33, b"", 2)),
+        ("12.00", block(35, b"", 2)),
+        ("13.05", block(26, b"", 2)),
+        ("12.15", block(33, b"", 2)),
+    ] {
+        let body = [header, b"U\x03\0x=yz".to_vec()].concat();
+        let p = parse(&doc(&file(version, &body, &root())));
+        assert_eq!(
+            p.summary().diagnostics[0].code,
+            "edrawings.user_data_profile_mismatch",
+            "{version}"
+        );
+        assert_eq!(p.summary().records.len(), 3);
+    }
+}
+#[test]
+fn assembly_header_with_the_two_blob_sizes_exchanged() {
+    // An 8.05 assembly stores 24 bytes in the first opaque blob and 16 in the
+    // third; the pair survives a save at 19.10.
+    for (version, revision, tail) in [("8.05", 22, 4), ("19.10", 46, 48), ("19.10", 51, 48)] {
+        for include in [b"".as_slice(), b"/include/test"] {
+            let delta = 1 + u32::from(include.is_empty());
+            let header = block_with_blobs(revision, include, delta, 24, 16, tail);
+            let body = [header.clone(), b"U\x03\0x=yz".to_vec()].concat();
+            let p = parse(&doc(&file(version, &body, &root())));
+            let s = p.summary();
+            assert!(s.unparsed.is_empty(), "{version}");
+            assert_eq!(p.source_bytes(&s.records[3].source).unwrap(), header);
+            assert_eq!(s.records[4].kind, "user_options");
+        }
+    }
+    // Both blobs long, the pair at another version, and another first size.
+    for (version, header) in [
+        ("8.05", block_with_blobs(22, b"", 2, 24, 24, 4)),
+        ("19.10", block_with_blobs(46, b"", 2, 24, 24, 48)),
+        ("14.50", block_with_blobs(39, b"", 2, 24, 16, 48)),
+        ("20.90", block_with_blobs(51, b"", 2, 24, 16, 48)),
+        ("8.05", block_with_blobs(22, b"", 2, 20, 16, 4)),
+    ] {
+        let body = [header, b"U\x03\0x=yz".to_vec()].concat();
+        let p = parse(&doc(&file(version, &body, &root_for(version))));
+        assert_eq!(
+            p.summary().diagnostics[0].code,
+            "edrawings.user_data_profile_mismatch",
+            "{version}"
+        );
+    }
+}
+fn root_for(version: &str) -> Vec<u8> {
+    if version == "20.90" {
+        root_2090()
+    } else {
+        root()
     }
 }
 #[test]
@@ -478,6 +577,114 @@ fn publisher_records_after_the_header_authorize_inventory() {
     }
 }
 
+#[test]
+fn callback_after_an_8_05_header_authorizes_inventory() {
+    // An 8.05 assembly sets its callbacks (opcode 7: a 16-bit length and the
+    // settings string) right after the header. Elsewhere the record does not
+    // count.
+    let callback = b"\x07\x03\0a=b";
+    let mut line = vec![b'l'];
+    for f in [1f32, 2., 3., 4., 5., 6.] {
+        line.extend(f.to_le_bytes());
+    }
+    for (version, header, allowed) in [
+        ("8.05", block(22, b"", 2), true),
+        ("8.05", block_with_blobs(22, b"", 2, 24, 16, 4), true),
+        ("10.02", block(26, b"", 2), false),
+        ("14.50", block(39, b"", 2), false),
+        ("19.10", block(46, b"", 2), false),
+    ] {
+        let bytes = file(
+            version,
+            &[header.as_slice(), callback, &line, b"z"].concat(),
+            &root(),
+        );
+        let s = doc(&bytes)
+            .read_scene_with_user_data(None, HsfMode::Partial, UserDataPolicy::EdrawingsFirstBeV2)
+            .unwrap();
+        let summary = s.summary();
+        assert_eq!(summary.placement_status, Status::Unsupported);
+        assert_eq!(
+            summary.opaque_user_data.len(),
+            usize::from(allowed),
+            "{version}"
+        );
+        if allowed {
+            assert_eq!(summary.processed_records, summary.hsf.records.len() as u64);
+            assert_eq!(
+                s.primitive_points(&summary.primitives[0].id).unwrap(),
+                &[[1., 2., 3.], [4., 5., 6.]]
+            );
+        } else {
+            assert_eq!(summary.processed_records, 3);
+            assert!(summary.primitives.is_empty());
+        }
+    }
+}
+#[test]
+fn terminal_envelopes_between_8_05_and_14_50() {
+    // Eight zero bytes up to revision 26 (10.02), twelve from 33 (12.00). The
+    // envelope follows a root-level Pause (opcode 1).
+    let mut line = vec![b'l'];
+    for f in [1f32, 2., 3., 4., 5., 6.] {
+        line.extend(f.to_le_bytes());
+    }
+    let segment = [b"(\x01a".as_slice(), &line, b")\x01"].concat();
+    for (version, revision, zeros) in [("10.02", 26, 8), ("12.00", 33, 12), ("13.05", 35, 12)] {
+        for (count, closed) in [(zeros, true), (20 - zeros, false)] {
+            let bytes = file(
+                version,
+                &[
+                    block(revision, b"", 2).as_slice(),
+                    b"h\0",
+                    &segment,
+                    &terminal(revision, count),
+                    b"z",
+                ]
+                .concat(),
+                &root(),
+            );
+            let p = doc(&bytes)
+                .parse_hsf_with_user_data(
+                    None,
+                    HsfMode::Partial,
+                    UserDataPolicy::EdrawingsBeEnvelopeV1,
+                )
+                .unwrap();
+            let s = p.summary();
+            assert_eq!(s.unparsed.is_empty(), closed, "{version}/{count}");
+            if closed {
+                let last = s.records[s.records.len() - 3].user_data.as_ref().unwrap();
+                assert_eq!(
+                    last.profile,
+                    format!("edrawings-terminal-be-v1-hsf-{version}-revision-{revision}")
+                );
+            }
+        }
+        // The envelope must carry the revision of the first header.
+        let bytes = file(
+            version,
+            &[
+                block(revision, b"", 2).as_slice(),
+                b"h\0",
+                &segment,
+                &terminal(revision + 1, zeros),
+                b"z",
+            ]
+            .concat(),
+            &root(),
+        );
+        let p = doc(&bytes)
+            .parse_hsf_with_user_data(
+                None,
+                HsfMode::Partial,
+                UserDataPolicy::EdrawingsBeEnvelopeV1,
+            )
+            .unwrap();
+        assert!(!p.summary().unparsed.is_empty(), "{version}");
+    }
+}
+
 /// The header of the 7.00 writers ends with its revision string, and its
 /// declared length is the whole payload.
 fn short_block(revision: u32, include: &[u8], delta: i32) -> Vec<u8> {
@@ -560,6 +767,28 @@ fn seven_zero_header_ends_with_its_revision_string() {
             "edrawings.user_data_profile_mismatch"
         );
         assert_eq!(p.summary().records.len(), 3);
+    }
+    // With an empty include path the declared length is one byte short.
+    let empty = short_block(17, b"", 1);
+    let p = parse(&doc(&file(
+        "7.00",
+        &[empty.as_slice(), b"U\x03\0x=yz"].concat(),
+        &root(),
+    )));
+    let s = p.summary();
+    assert!(s.unparsed.is_empty());
+    assert_eq!(p.source_bytes(&s.records[3].source).unwrap(), empty);
+    assert_eq!(s.records[4].kind, "user_options");
+    for bytes in [short_block(17, b"", 0), short_block(17, b"", 2)] {
+        let p = parse(&doc(&file(
+            "7.00",
+            &[bytes.as_slice(), b"U\x03\0x=yz"].concat(),
+            &root(),
+        )));
+        assert_eq!(
+            p.summary().diagnostics[0].code,
+            "edrawings.user_data_profile_mismatch"
+        );
     }
     // The short header belongs to 7.00 only.
     let p = parse(&doc(&file("8.05", &body, &root())));

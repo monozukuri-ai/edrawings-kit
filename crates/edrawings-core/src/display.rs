@@ -349,6 +349,19 @@ fn configuration_subtree(
     })
 }
 
+/// A W3D stream: the file information and the `W3D V…` comment that the DWF
+/// publisher writes right after the HSF version line.
+pub(crate) fn w3d_stream(doc: &hsf_core::HsfDocument) -> bool {
+    doc.records.first().is_some_and(|r| r.opcode == b'I')
+        && doc.records.get(1).is_some_and(|r| {
+            r.opcode == b';'
+                && r.payload
+                    .as_ref()
+                    .and_then(|p| doc.source_bytes(p))
+                    .is_some_and(|b| b.starts_with(b"W3D V"))
+        })
+}
+
 pub(crate) fn read(
     doc: &Document,
     extraction: Extraction,
@@ -424,6 +437,15 @@ pub(crate) fn read(
             mount_path: mount_path.clone(),
             placement: options.placement.backend(),
             traversal,
+            // W3D streams (the 3D section of DWF packages) keep their colours
+            // in Color records and colour locks, and so do the eDrawings
+            // writers before HSF 14.50, whose files carry no materials.xml.
+            // Later eDrawings streams keep the previous colour sources.
+            material_colors: w3d_stream(&parsed.data)
+                || (
+                    parsed.data.header.version.major,
+                    parsed.data.header.version.minor,
+                ) < (14, 50),
         };
         scene = hsf_core::scene(&parsed, &scene_options, budget).map_err(failed)?;
         processed = scene.data.processed_records;
@@ -1108,7 +1130,16 @@ pub(crate) fn read(
         let owner = node_index.get(inst.node_id.as_str()).copied();
         let (color, source_code) = if let Some(c) = inst.face_color() {
             stats.colors_from_hsf += 1;
-            ([c.value[0], c.value[1], c.value[2], 255], COLOR_SOURCE_HSF)
+            // The inherited transmission colour (a Color record's channel;
+            // black is opaque) gives the alpha: one minus its mean.
+            let alpha = inst.face_transmission().map_or(255, |t| {
+                let sum: u16 = t.value.iter().map(|v| u16::from(*v)).sum();
+                255 - (sum / 3) as u8
+            });
+            (
+                [c.value[0], c.value[1], c.value[2], alpha],
+                COLOR_SOURCE_HSF,
+            )
         } else if options.colors == ColorPolicy::MaterialsXml
             && let Some(m) = owner.and_then(material_for)
         {

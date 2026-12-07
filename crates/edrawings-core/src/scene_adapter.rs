@@ -254,6 +254,7 @@ pub(crate) fn read(
         mount_path: None,
         placement: context.placement.backend(),
         traversal: hsf_core::Traversal::All,
+        material_colors: false,
     };
     let context = |e: hsf_core::HsfError| Error::Format(Box::new(diagnostic(&id, *e.diagnostic)));
     let parsed = hsf_core::parse_precharged_with_user_data(
@@ -267,6 +268,10 @@ pub(crate) fn read(
     scene_options.inventory_terminal_user_data_record =
         profiles.user_data.inventory_terminal_record(&parsed.data);
     scene_options.mount_path = profiles.user_data.mount_path(&parsed.data);
+    // W3D streams keep their colours in Color records. The scenes of
+    // eDrawings streams keep the previous colour rules at every version;
+    // only the display bundle evaluates the Color records of the older ones.
+    scene_options.material_colors = crate::display::w3d_stream(&parsed.data);
     let scene = hsf_core::scene(&parsed, &scene_options, budget).map_err(context)?;
     // Projection retains metadata and an independently readable HSF summary.
     let path_bytes: u64 = scene

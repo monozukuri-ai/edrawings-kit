@@ -173,17 +173,17 @@
     },
     {
       "name": "hsf-core",
-      "version": "0.1.2",
+      "version": "0.2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "crate_sha256": "7659481437ee2224aa17ff1ea7c1061957aae90736b75b5c5312be7e65c3774e",
+      "crate_sha256": "bc0792263582a2b733220a914c18b142b88f78400b84da1011ca9fadab6ea2a5",
       "license_expression": "Apache-2.0",
       "files": [
         {
-          "path": "hsf-core-0.1.2/LICENSE",
+          "path": "hsf-core-0.2.0/LICENSE",
           "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
         },
         {
-          "path": "hsf-core-0.1.2/NOTICE",
+          "path": "hsf-core-0.2.0/NOTICE",
           "sha256": "2934aa61a1e62cbee085f141564de6fa5e9cb84c59e5f5a54f98a04ccd6dd87a"
         }
       ]
