@@ -326,8 +326,7 @@ impl UserDataProfile for FirstBe {
             _ => return Err(mismatch("Unverified HSF/revision pair")),
         };
         c.flag("flag_1")?;
-        let words = c.take("opaque_words", 16)?;
-        let fourth_word = u32::from_le_bytes(words[12..16].try_into().expect("four"));
+        c.take("opaque_words", 16)?;
         let include_len = c.blob("include_path_candidate", None)?.len();
         // An 8.05 assembly stores 24 bytes in the first blob and 16 in the
         // third, the reverse of the other files, and eDrawings 2026 keeps both
@@ -370,17 +369,18 @@ impl UserDataProfile for FirstBe {
         // The short 7.00 header declares its whole payload with a stored
         // include path and falls one byte short with an empty one; the later
         // ones fall one or two bytes short the same way. A later header with
-        // its first flag set may fall short by its fourth opaque word as well
-        // (observed at 19.10, revision 45, with the word 3).
+        // its first flag set and a stored include path may fall three bytes
+        // shorter still (observed at 18.00, revision 44, and at 19.10,
+        // revisions 45 and 51, in drawings and in an assembly). No field of
+        // the header tells such a file apart: most headers with the flag and
+        // the path fall short by the one byte.
         let deficit = match tail {
             None => u32::from(include_len == 0),
             Some(_) => 1 + u32::from(include_len == 0),
         };
         let short_by = payload.checked_sub(declared);
-        let with_word = (tail.is_some() && flag_0 == 1 && fourth_word != 0)
-            .then(|| deficit.checked_add(fourth_word))
-            .flatten();
-        if short_by != Some(deficit) && (with_word.is_none() || short_by != with_word) {
+        let flagged = (tail.is_some() && flag_0 == 1 && include_len != 0).then_some(deficit + 3);
+        if short_by != Some(deficit) && (flagged.is_none() || short_by != flagged) {
             return Err(mismatch(
                 "Field boundary disagrees with conditional length accounting",
             ));

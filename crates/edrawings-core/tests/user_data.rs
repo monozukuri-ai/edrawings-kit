@@ -860,9 +860,9 @@ fn seven_zero_root_segment_and_terminal_envelope_authorize_inventory() {
     assert!(!p.summary().unparsed.is_empty());
 }
 
-/// A later header whose first flag and fourth opaque word are chosen, with the
-/// declared length `delta` short of the payload.
-fn block_with_flag_and_word(flag: u8, fourth_word: u32, delta: u32) -> Vec<u8> {
+/// A later header whose first flag, fourth opaque word and include path are
+/// chosen, with the declared length `delta` short of the payload.
+fn block_with_flag_and_word(flag: u8, fourth_word: u32, path: &[u8], delta: u32) -> Vec<u8> {
     fn blob(out: &mut Vec<u8>, b: &[u8]) {
         out.push(b.len() as u8);
         out.extend(b);
@@ -877,7 +877,7 @@ fn block_with_flag_and_word(flag: u8, fourth_word: u32, delta: u32) -> Vec<u8> {
     p.push(0);
     p.extend([0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
     p.extend(fourth_word.to_le_bytes());
-    blob(&mut p, b"/include library/model_1_include");
+    blob(&mut p, path);
     blob(&mut p, &[0; 16]);
     blob(&mut p, &[0; 16]);
     blob(&mut p, b"<none>");
@@ -893,7 +893,8 @@ fn block_with_flag_and_word(flag: u8, fourth_word: u32, delta: u32) -> Vec<u8> {
     out
 }
 #[test]
-fn flagged_header_may_fall_short_by_its_fourth_opaque_word() {
+fn flagged_header_with_a_stored_path_may_fall_three_bytes_shorter() {
+    const PATH: &[u8] = b"/include library/model_1_include";
     let accepted = |header: Vec<u8>| {
         let body = [header, b"U\x03\0x=yz".to_vec()].concat();
         let p = parse(&doc(&file("19.10", &body, &root())));
@@ -901,23 +902,39 @@ fn flagged_header_may_fall_short_by_its_fourth_opaque_word() {
         s.records.get(3).is_some_and(|r| r.user_data.is_some())
             && s.records.get(4).is_some_and(|r| r.kind == "user_options")
     };
-    // The usual one byte, whatever the flag and the word hold.
-    assert!(accepted(block_with_flag_and_word(0, 0, 1)));
-    assert!(accepted(block_with_flag_and_word(1, 3, 1)));
-    assert!(accepted(block_with_flag_and_word(0, 3, 1)));
-    // The word on top of it, with the flag set only.
-    let header = block_with_flag_and_word(1, 3, 4);
-    let body = [header.as_slice(), b"U\x03\0x=yz"].concat();
-    let p = parse(&doc(&file("19.10", &body, &root())));
-    let s = p.summary();
-    let u = s.records[3].user_data.as_ref().unwrap();
-    assert_eq!(u.computed_payload_length - u.declared_length, 4);
-    assert_eq!(p.source_bytes(&s.records[3].source).unwrap(), header);
-    assert_eq!(s.records[4].kind, "user_options");
-    for (flag, word, delta) in [(0, 3, 4), (1, 3, 3), (1, 3, 5), (1, 0, 4), (1, 2, 4)] {
+    // The usual one byte, or two without a path, whatever the flag and the
+    // fourth word hold.
+    for (flag, word) in [(0, 0), (1, 0), (0, 3), (1, 3)] {
+        assert!(accepted(block_with_flag_and_word(flag, word, PATH, 1)));
+        assert!(accepted(block_with_flag_and_word(flag, word, b"", 2)));
+    }
+    // Three bytes on top of the one, with the flag and the path only. The
+    // fourth word has no part in it.
+    for word in [0, 2, 3] {
+        let header = block_with_flag_and_word(1, word, PATH, 4);
+        let body = [header.as_slice(), b"U\x03\0x=yz"].concat();
+        let p = parse(&doc(&file("19.10", &body, &root())));
+        let s = p.summary();
+        let u = s.records[3].user_data.as_ref().unwrap();
+        assert_eq!(u.computed_payload_length - u.declared_length, 4);
+        assert_eq!(p.source_bytes(&s.records[3].source).unwrap(), header);
+        assert_eq!(s.records[4].kind, "user_options");
+    }
+    for (flag, word, path, delta) in [
+        (0, 0, PATH, 4),
+        (0, 3, PATH, 4),
+        (1, 0, PATH, 2),
+        (1, 0, PATH, 3),
+        (1, 3, PATH, 5),
+        (1, 3, PATH, 0),
+        (1, 0, b"".as_slice(), 4),
+        (1, 0, b"".as_slice(), 5),
+        (0, 0, b"".as_slice(), 5),
+    ] {
         assert!(
-            !accepted(block_with_flag_and_word(flag, word, delta)),
-            "{flag} {word} {delta}"
+            !accepted(block_with_flag_and_word(flag, word, path, delta)),
+            "{flag} {word} {} {delta}",
+            path.len()
         );
     }
 }
